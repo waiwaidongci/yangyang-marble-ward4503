@@ -23,9 +23,9 @@ docker compose up -d --no-build --wait
 
 | 角色 | 账号 | 演示密码 | 权限 |
 |---|---|---|---|
-| 分析员 `analyst` | `analyst@demo.local` | `Demo-2611!` | 导入台账、提交计算、查看计算结果及下载获批 CSV |
-| 复核负责人 `admin` | `admin@demo.local` | `Demo-2611!` | 分析员权限、复核签核和审计查询 |
-| 查阅员 `viewer` | `viewer@demo.local` | `Demo-2611!` | 查阅台账、查看获批运行及下载获批 CSV |
+| 分析员 `analyst` | `analyst@demo.local` | `Demo-2611!` | 导入台账、提交计算、查看计算结果、登记破损、领袋及下载获批 CSV |
+| 复核负责人 `admin` | `admin@demo.local` | `Demo-2611!` | 分析员权限、复核签核、补料出库签核和审计查询 |
+| 查阅员 `viewer` | `viewer@demo.local` | `Demo-2611!` | 查阅台账、查看获批运行及下载获批 CSV，可查看袋库存但不能领袋 |
 
 ## API 工作流
 
@@ -39,6 +39,12 @@ docker compose up -d --no-build --wait
 | 查看结果 | `GET /api/runs/{id}` | 等待 `status` 为 `completed`，查看 `result.tables`，`failed` 时查看 `error` |
 | 签核 | `POST /api/runs/{id}/review` | 管理员提交 `{"decision":"approved","note":"已核对套件与搁置清单"}`，每次完成运行可签核一次 |
 | 下载正式 CSV | `GET /api/runs/{id}/export/{key}` | 签核通过后按表键下载 |
+| 登记袋内破损 | `POST /api/runs/{id}/bags/{bag_id}/breakage` | 分析员或负责人提交 `{"piece_ids":["NOV25-01-01"]}`，须为该袋未领走的完好件 |
+| 查看袋库存 | `GET /api/runs/{id}/bags` | 已签核运行的袋状态、原部件数、现存件与补料库存 |
+| 预览补料方案 | `GET /api/runs/{id}/repair-plan` | 按余料重算每只破损袋的补料来源、修后袋根距离与整批完好袋数 |
+| 签核补料出库 | `POST /api/runs/{id}/repair-plan` | 负责人提交 `request_id` 和可选 `expected_hash`；同 id 重试幂等，余料变化时返回 409 |
+| 领走套件袋 | `POST /api/runs/{id}/bags/{bag_id}/claim` | 分析员或负责人领袋；破损、未补足或已拆袋停止发放 |
+| 下载可领袋明细 | `GET /api/runs/{id}/export/kit_bags` | 只含仍可领取的完整袋逐件明细 |
 
 | 表键 | 用途 |
 |---|---|
@@ -59,9 +65,9 @@ curl --fail-with-body -sS \
 
 ## 本地开发
 
-领域接口位于 `backend/src/domain/project.py`。`records.py` 校验台账和尺寸，`scaling.py` 冻结历史标尺，`ward.py` 建树，`cuts.py` 比选切树和套件，`reports.py` 生成导出。角色、运行状态、复核决定分别由 `Role`、`RunStatus`、`Decision` 定义于 `backend/src/constants/workflow.py`，用于鉴权、运行详情及签核。台账用途 `train`、`holdout`、`pending` 定义于领域 `settings.py`，由导入校验和计算入口共用。
+领域接口位于 `backend/src/domain/project.py`。`records.py` 校验台账和尺寸，`scaling.py` 冻结历史标尺，`ward.py` 建树，`cuts.py` 比选切树和套件，`reports.py` 生成导出，`repair.py` 规划开课前破袋补料（纯函数，可直接单测）。角色、运行状态、复核决定分别由 `Role`、`RunStatus`、`Decision` 定义于 `backend/src/constants/workflow.py`，用于鉴权、运行详情及签核。套件袋的持久化与并发控制在 `backend/src/services/bags.py`，模型在 `backend/src/models/bag.py`。台账用途 `train`、`holdout`、`pending` 定义于领域 `settings.py`，由导入校验和计算入口共用。
 
-在 `backend/` 安装 `requirements.txt` 并配置数据库、Redis 和令牌密钥后，可分别运行 `python -m uvicorn src.main:app --port 19437` 和 `python -m src.worker`。只验证算法时，从批次根目录执行以下命令。oracle 只依赖 Python 标准库与本项目领域模块。
+在 `backend/` 安装 `requirements.txt` 并配置数据库、Redis 和令牌密钥后，可分别运行 `python -m uvicorn src.main:app --port 19437` 和 `python -m src.worker`。补料与领袋测试不依赖 Redis：`cd backend && PYTHONPATH=. python3 -m pytest tests -q`。只验证算法时，从批次根目录执行以下命令。oracle 只依赖 Python 标准库与本项目领域模块。
 
 ```bash
 PYTHONPATH=projects/yangyang-marble-ward/backend \
